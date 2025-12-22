@@ -235,7 +235,7 @@ def get_features_and_pseudo_labels(net, inputs, centroids, mean, std):
     return feat, pos_features, neg_features
 
 
-def process_rgb_branch(net, input_rgb, noise, centroids, optimizer, delta_rgb, beta, mean, std):
+def process_fi_branch(net, input_rgb, noise, centroids, optimizer, delta_rgb, beta, mean, std):
 
     _, pos_feature, _ = get_features_and_pseudo_labels(net, input_rgb, centroids, mean, std)
     current_noise = F.interpolate(noise.unsqueeze(0), mode=MODE, size=tuple(input_rgb.shape[-2:]), align_corners=True).squeeze()
@@ -248,22 +248,6 @@ def process_rgb_branch(net, input_rgb, noise, centroids, optimizer, delta_rgb, b
     delta_rgb = beta * delta_rgb + (1 - beta) * grad_rgb
     noise_step1 = keepGradUpdate(current_noise, optimizer, delta_rgb, MAX_EPS) 
     return loss_rgb, noise_step1, delta_rgb
-
-
-def process_ir_branch(net, input_ir, noise_step1, meta_centroids, optimizer, delta_ir, beta, mean, std):
-
-    _, pos_ir_feature, _ = get_features_and_pseudo_labels(net, input_ir, meta_centroids, mean, std)
-    new_noise = F.interpolate(noise_step1.unsqueeze(0), mode=MODE, size=tuple(input_ir.shape[-2:]), align_corners=True).squeeze()
-    perturbed_ir = torch.clamp(input_ir + new_noise, 0, 1)
-    norm_pert_ir = (perturbed_ir - mean) / std
-    feat_pert_ir, _ = net(norm_pert_ir)
-    optimizer.zero_grad()
-    loss_ir = 0.1 * F.triplet_margin_loss(feat_pert_ir, -pos_ir_feature, pos_ir_feature, margin=0.5)
-    loss_ir = loss_ir.view(1)
-    grad_ir = torch.autograd.grad(loss_ir, new_noise, retain_graph=True)[0]
-    delta_ir = beta * delta_ir + (1 - beta) * grad_ir
-    noise_step2 = keepGradUpdate(new_noise, optimizer, delta_ir, MAX_EPS)
-    return loss_ir, noise_step2, delta_ir
 
 
 def process_mix_branch(net, mix_input, noise_step2, centroids, meta_centroids, mean, std):
@@ -303,10 +287,10 @@ def train_DSUA(train_step1_loader, train_step3_loader, net, noise, epoch, optimi
         input_ir1, input_ir2 = input_ir[:half_size], input_ir[half_size:]
         optimizer.zero_grad()
         torch.cuda.empty_cache()
-        loss_rgb, noise_step1, delta_rgb = process_rgb_branch(
+        loss_rgb, noise_step1, delta_rgb = process_fi_branch(
             net, input_rgb1, noise, centroids, optimizer, delta_rgb, beta, mean, std
         )
-        loss_ir, noise_step2, delta_ir = process_ir_branch(
+        loss_ir, noise_step2, delta_ir = process_fi_branch(
             net, input_ir1, noise_step1, metaCentroids, optimizer, delta_ir, beta, mean, std
         )
         mix_input = input_rgb2 + input_ir2
